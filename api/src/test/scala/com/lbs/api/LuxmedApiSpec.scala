@@ -5,6 +5,7 @@ import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.*
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig
 import com.lbs.api.http.Session
+import com.lbs.api.exception.RateLimitedException
 import com.lbs.api.json.model.*
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.funsuite.AnyFunSuite
@@ -46,6 +47,28 @@ class LuxmedApiSpec extends AnyFunSuite with Matchers with BeforeAndAfterAll {
   }
 
   private val api = new TestLuxmedApi
+
+  for (body <- Seq("""{"errors":[{"message":"Invalid login or password"}]}""", "<html>Request blocked</html>");
+       header <- Seq(None, Some("0"), Some("60"), Some("1800"), Some("Tue, 06 Oct 2026 12:00:00 GMT"),
+         Some("Sunday, 06-Nov-94 08:49:37 GMT"), Some("Sun Nov  6 08:49:37 1994"),
+         Some("broken"), Some("-1"), Some("1.5"), Some("Tue, 31 Feb 2026 12:00:00 GMT"))) {
+    test(s"termsIndex preserves 429 before parsing body=$body Retry-After=$header") {
+      resetWireMock()
+      val response = aResponse().withStatus(429)
+        .withHeader("Content-Type", if (body.startsWith("<")) "text/html" else "application/json")
+        .withBody(body)
+      header.foreach(value => response.withHeader("Retry-After", value))
+      wireMock.stubFor(get(urlPathEqualTo("/PatientPortal/NewPortal/terms/index")).willReturn(response))
+      val result = api.termsIndex(session, 70L, None, 999L, None, toDate = LocalDateTime.of(2026, 10, 31, 0, 0))
+      val error = result.swap.toOption.get
+      error shouldBe a[RateLimitedException]
+      val rateLimit = error.asInstanceOf[RateLimitedException]
+      rateLimit.getMessage should include(RateLimitedException.Message)
+      rateLimit.getMessage should not include body
+      val expected = header.filterNot(value => Set("broken", "-1", "1.5", "Tue, 31 Feb 2026 12:00:00 GMT").contains(value))
+      rateLimit.retryAfter shouldBe expected
+    }
+  }
 
   // ── Common header matchers ─────────────────────────────────────────────────
   private val commonHeaderMatchers = Seq(

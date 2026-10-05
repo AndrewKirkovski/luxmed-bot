@@ -1,6 +1,6 @@
 package com.lbs.server.rest
 
-import com.lbs.api.exception.InvalidLoginOrPasswordException
+import com.lbs.api.exception.{InvalidLoginOrPasswordException, RateLimitedException}
 import com.typesafe.scalalogging.StrictLogging
 import org.springframework.http.{HttpStatus, ResponseEntity}
 import org.springframework.web.bind.annotation.{ControllerAdvice, ExceptionHandler}
@@ -9,6 +9,9 @@ import java.time.format.DateTimeParseException
 
 @ControllerAdvice
 class RestExceptionHandler extends StrictLogging {
+
+  @ExceptionHandler(Array(classOf[RateLimitedException]))
+  def handleRateLimit(ex: RateLimitedException): ResponseEntity[ApiResponse[Nothing]] = RateLimitResponse(ex)
 
   @ExceptionHandler(Array(classOf[InvalidLoginOrPasswordException]))
   def handleAuthError(ex: InvalidLoginOrPasswordException): ResponseEntity[ApiResponse[Nothing]] = {

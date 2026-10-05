@@ -1,6 +1,6 @@
 package com.lbs.server.rest
 
-import com.lbs.api.exception.InvalidLoginOrPasswordException
+import com.lbs.api.exception.{InvalidLoginOrPasswordException, RateLimitedException}
 import com.lbs.api.json.model._
 import com.lbs.bot.model.{MessageSource, MessageSourceSystem}
 import com.lbs.server.repository.model.Monitoring
@@ -149,6 +149,7 @@ class LuxmedRestController extends StrictLogging {
         } catch {
           case ex: BookingRejectedException => ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.fail(ex.code))
         }
+      case Left(ex: RateLimitedException) => RateLimitResponse(ex)
       case Left(ex: InvalidLoginOrPasswordException) =>
         ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail("Invalid login or password"))
       case Left(ex) =>
@@ -532,6 +533,7 @@ class LuxmedRestController extends StrictLogging {
   private def handleResult[T](result: Either[Throwable, T]): ResponseEntity[_] = {
     result match {
       case Right(data) => ResponseEntity.ok(ApiResponse.ok(data))
+      case Left(ex: RateLimitedException) => RateLimitResponse(ex)
       case Left(ex: InvalidLoginOrPasswordException) =>
         ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail("Invalid login or password"))
       case Left(ex) =>

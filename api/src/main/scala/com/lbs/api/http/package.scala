@@ -50,7 +50,9 @@ extension [F[_]: ThrowableMonad](request: Request[String, Any])
         val allHeaders = (resp.history.flatMap(_.headers) ++ resp.headers).map(h => h.name.toLowerCase -> h.value).toMap
         val luxmedResp = LuxmedResponse(resp.body, resp.code.code, cookies, allHeaders)
         logger.debug(s"Received response:\n${hideSensitive(luxmedResp)}")
-        extractLuxmedError(luxmedResp) match
+        (if (resp.code.code == 429) Some(new RateLimitedException(
+          resp.headers.find(_.name.equalsIgnoreCase("retry-after")).map(_.value)))
+         else extractLuxmedError(luxmedResp)) match
           case Some(error) => me.raiseError(error)
           case None =>
             if (resp.code.isSuccess || resp.code.isRedirect) me.pure(luxmedResp)
