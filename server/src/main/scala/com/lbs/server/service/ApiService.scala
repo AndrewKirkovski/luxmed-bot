@@ -5,6 +5,7 @@ import com.lbs.api.LuxmedApi
 import com.lbs.api.http.{LuxmedResponse, Session}
 import com.lbs.api.json.model.*
 import com.lbs.server.ThrowableOr
+import com.lbs.server.exception.LoginTokenNotFoundException
 import com.lbs.server.rest.{BookingAttemptService, BookingRejectedException}
 import com.lbs.server.util.DateTimeUtil
 import org.jasypt.util.text.TextEncryptor
@@ -334,16 +335,16 @@ class ApiService extends SessionSupport {
           .orElse(r3.header("authorization-token"))
           .orElse(scala.util.Try(extractAccessTokenFromLoginToApp(r2.body)).toOption)
           .orElse(scala.util.Try(extractAccessTokenFromReservationPage(r3.body)).toOption)
-          .orElse {
-            logger.warn(s"Authorization-Token not found in cookies, headers, or page body; falling back to OAuth accessToken")
-            Some(accessToken)
+          .getOrElse {
+            logger.warn(LoginTokenNotFoundException.Message)
+            throw new LoginTokenNotFoundException
           }
-          .get
         _ = logger.info(s"Login successful, JWT token obtained (length=${jwtToken.length})")
       } yield Session(accessToken, tokenType, jwtToken, allCookies)
     } catch {
       case e: Exception if !secondAttempt =>
-        logger.warn("couldn't login from the first attempt. trying one more time after a short pause", e)
+        if (!e.isInstanceOf[LoginTokenNotFoundException])
+          logger.warn("couldn't login from the first attempt. trying one more time after a short pause", e)
         Thread.sleep(3000)
         fullLogin(username, encryptedPassword, secondAttempt = true)
       case e: Exception => Left(e)
