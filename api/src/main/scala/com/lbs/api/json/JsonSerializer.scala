@@ -34,11 +34,14 @@ object JsonSerializer extends StrictLogging {
   }
 
   private def decodeError(error: Error, input: String): RuntimeException = {
-    val tokenStringField = """(?i)("(?:[^"\\]|\\.)*token(?:[^"\\]|\\.)*"\s*:\s*)("(?:[^"\\]|\\.)*(?:"|$))""".r
+    val tokenStringField = """(?i)("(?:[^"\\]|\\.)*token(?:[^"\\]|\\.)*"\s*:\s*)("[^"\\]*+(?:\\.[^"\\]*+)*+(?:"|\\?$))""".r
     val safeInput = redactSensitiveFields(input, _.toLowerCase(java.util.Locale.ROOT).contains("token"))
-      .getOrElse(tokenStringField.replaceAllIn(input, m =>
-        java.util.regex.Matcher.quoteReplacement(m.group(1) + "\"<redacted>\"")
-      ))
+      .getOrElse {
+        val prefix = tokenStringField.replaceAllIn(input.take(300), m =>
+          java.util.regex.Matcher.quoteReplacement(m.group(1) + "\"<redacted>\"")
+        )
+        s"$prefix... (${input.length} characters)"
+      }
     val safeError = error match {
       case _: ParsingFailure => parse(safeInput).fold(_.toString, _ => "Invalid JSON")
       case _                 => error.toString

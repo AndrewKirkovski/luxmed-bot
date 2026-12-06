@@ -7,7 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import com.lbs.api.exception.RateLimitedException
 import com.lbs.api.json.JsonSerializer
 import com.lbs.api.json.JsonSerializer.extensions.*
-import com.lbs.api.json.model.{DictionaryCity, LoginResponse, XsrfToken}
+import com.lbs.api.json.model.{DictionaryCity, LoginResponse, LuxmedErrorsMap, XsrfToken}
 import com.lbs.api.json.model.JsonCodecs.given
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -21,6 +21,9 @@ import scala.jdk.CollectionConverters.*
 
 class LoggingSecuritySpec extends AnyFunSuite with Matchers {
   private type ThrowableOr[T] = Either[Throwable, T]
+
+  private val largeHtml = """<html><script>{"token":"secret-value"}</script><body data-reservation="""" +
+    ("x" * (500 * 1024)) + """">AFTER_PREVIEW</body></html>"""
 
   private def withLogs(name: String)(run: ListAppender[ILoggingEvent] => Unit): Unit = {
     val logger = LoggerFactory.getLogger(name).asInstanceOf[Logger]
@@ -154,6 +157,43 @@ class LoggingSecuritySpec extends AnyFunSuite with Matchers {
       error.getMessage should include("access_token")
       error.getMessage should include("<redacted>")
       error.getMessage should not include "SYNTHETIC_MALFORMED_TOKEN"
+    }
+  }
+
+  test("malformed JSON errors redact token fields overlapping a non-sensitive pair") {
+    val input = """{"label":"access_token":"SECRET",bad}"""
+    val error = intercept[RuntimeException] { input.as[LuxmedErrorsMap] }
+    error.getMessage should include("\"access_token\":\"<redacted>\"")
+    error.getMessage should not include "SECRET"
+  }
+
+  test("large HTML decode errors redact tokens and limit the input preview to 300 characters") {
+    val error = intercept[RuntimeException] { largeHtml.as[LuxmedErrorsMap] }
+    val preview = largeHtml.take(300).replace("secret-value", "<redacted>")
+    error.getMessage.split("\nInput: ", 2).last shouldBe s"$preview... (${largeHtml.length} characters)"
+    error.getMessage should not include "secret-value"
+    error.getMessage should not include ("x" * 301)
+    error.getMessage should not include "AFTER_PREVIEW"
+  }
+
+  test("successful large HTML responses do not produce a LuxMed error") {
+    given backend: SttpBackend[Identity, Any] = SttpBackendStub.synchronous.whenAnyRequest.thenRespond(largeHtml)
+    val result: ThrowableOr[LuxmedResponse[String]] =
+      basicRequest.get(uri"https://example.com/NewPortal/Page/Reservation").response(asStringAlways).invoke
+    result.isRight shouldBe true
+    result.toOption.get.code shouldBe 200
+    result.toOption.get.body shouldBe largeHtml
+  }
+
+  test("malformed JSON previews redact token values cut off at character 300") {
+    Seq(
+      (" " * 280) + """{"ToKeN":"secret-value","id":null,bad}""",
+      (" " * 281) + """{"ToKeN":"secret-v\"alue","id":null,bad}"""
+    ).foreach { input =>
+      val error = intercept[RuntimeException] { input.as[LuxmedErrorsMap] }
+      error.getMessage should include("\"ToKeN\":\"<redacted>\"")
+      error.getMessage should not include "secret"
+      error.getMessage should include(s"... (${input.length} characters)")
     }
   }
 }
