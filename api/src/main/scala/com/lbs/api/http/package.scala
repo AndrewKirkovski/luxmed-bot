@@ -3,6 +3,7 @@ package com.lbs.api.http
 import cats.MonadError
 import com.lbs.api.ThrowableMonad
 import com.lbs.api.exception.*
+import com.lbs.api.json.JsonSerializer
 import com.lbs.api.json.JsonSerializer.extensions.*
 import com.lbs.api.json.model.*
 import com.lbs.api.json.model.JsonCodecs.given
@@ -15,9 +16,14 @@ import scala.util.{Failure, Success, Try}
 
 private val logger = Logger("com.lbs.api.http")
 
-case class Session(accessToken: String, tokenType: String, jwtToken: String, cookies: Seq[HttpCookie])
+case class Session(accessToken: String, tokenType: String, jwtToken: String, cookies: Seq[HttpCookie]) {
+  override def toString: String =
+    s"Session(accessToken=<redacted>, tokenType=$tokenType, jwtToken=<redacted>, cookies=<${cookies.size} redacted>)"
+}
 
 case class LuxmedResponse[T](body: T, code: Int, cookies: Seq[HttpCookie], headers: Map[String, String] = Map.empty) {
+  override def toString: String =
+    s"LuxmedResponse(body=<redacted>, code=$code, cookies=<${cookies.size} redacted>, headers=<${headers.size} redacted>)"
   def copy[U](body: U): LuxmedResponse[U] = LuxmedResponse(body, code, cookies, headers)
   def copy(headers: Map[String, String]): LuxmedResponse[T] = LuxmedResponse(body, code, cookies, headers)
   def header(name: String): Option[String] = headers.get(name.toLowerCase)
@@ -98,20 +104,22 @@ private def extractLuxmedError(response: LuxmedResponse[String]): Option[ApiExce
         .map(error => luxmedErrorToApiException(code, error))
         .toOption
 
-private val SensitiveParams = List("passw", "access_token", "refresh_token", "authorization")
+private val SensitiveParams = List("passw", "authorization", "token", "cookie", "secret", "session")
 
 private def hide(key: String): Boolean =
-  val lowerKey = key.toLowerCase
+  val lowerKey = key.toLowerCase(java.util.Locale.ROOT)
   SensitiveParams.exists(p => lowerKey.contains(p))
 
 private def hideSensitiveBody(body: BasicRequestBody): BasicRequestBody =
   body match
     case StringBody(s, encoding, defaultContentType) =>
-      val sanitized = s.split("&").map { part =>
-        part.split("=", 2) match
-          case Array(k, v) if hide(k) => s"$k=******"
-          case _                      => part
-      }.mkString("&")
+      val sanitized = JsonSerializer.redactSensitiveFields(s, hide).getOrElse {
+        s.split("&").map { part =>
+          part.split("=", 2) match
+            case Array(k, v) if hide(k) => s"$k=******"
+            case _                      => part
+        }.mkString("&")
+      }
       StringBody(sanitized, encoding, defaultContentType)
     case other => other
 

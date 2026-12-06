@@ -19,7 +19,9 @@ trait SessionSupport extends StrictLogging {
 
   private val lock = new ParametrizedLock[Long]
 
-  protected def withSession[T](accountId: Long)(fn: Session => ThrowableOr[T]): ThrowableOr[T] =
+  protected def withSession[T](accountId: Long)(fn: Session => ThrowableOr[T])(
+    using callName: sourcecode.Name
+  ): ThrowableOr[T] =
     lock.obtainLock(accountId).synchronized {
 
       def auth: ThrowableOr[Session] = {
@@ -57,7 +59,8 @@ trait SessionSupport extends StrictLogging {
             sessions.remove(accountId)
             doApiCall
           case another =>
-            logger.debug(s"Call to remote api function has completed with result:\n$another")
+            val outcome = if (another.isRight) "Right" else "Left"
+            logger.debug(s"Call to remote api function [${callName.value}] has completed with outcome: $outcome")
             another
         }
       } yield result

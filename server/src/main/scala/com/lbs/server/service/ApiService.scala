@@ -336,8 +336,6 @@ class ApiService extends SessionSupport {
           .orElse(scala.util.Try(extractAccessTokenFromReservationPage(r3.body)).toOption)
           .orElse {
             logger.warn(s"Authorization-Token not found in cookies, headers, or page body; falling back to OAuth accessToken")
-            logger.warn(s"loginToApp body (first 500): ${r2.body.take(500)}")
-            logger.warn(s"reservation page body (first 500): ${r3.body.take(500)}")
             Some(accessToken)
           }
           .get

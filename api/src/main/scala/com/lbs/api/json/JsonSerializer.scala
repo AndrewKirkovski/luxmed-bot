@@ -24,17 +24,38 @@ object JsonSerializer extends StrictLogging {
       }
       .mapArray(_.map(transformKeys))
 
+  private[api] def redactSensitiveFields(input: String, sensitive: String => Boolean): Option[String] = {
+    def redact(json: Json): Json =
+      json.mapObject(obj => JsonObject.fromIterable(obj.toIterable.map { case (key, value) =>
+        key -> (if (sensitive(key) && !value.isNull) Json.fromString("<redacted>") else redact(value))
+      })).mapArray(_.map(redact))
+
+    parse(input).toOption.map(json => redact(json).spaces2)
+  }
+
+  private def decodeError(error: Error, input: String): RuntimeException = {
+    val tokenStringField = """(?i)("(?:[^"\\]|\\.)*token(?:[^"\\]|\\.)*"\s*:\s*)("(?:[^"\\]|\\.)*(?:"|$))""".r
+    val safeInput = redactSensitiveFields(input, _.toLowerCase(java.util.Locale.ROOT).contains("token"))
+      .getOrElse(tokenStringField.replaceAllIn(input, m =>
+        java.util.regex.Matcher.quoteReplacement(m.group(1) + "\"<redacted>\"")
+      ))
+    val safeError = error match {
+      case _: ParsingFailure => parse(safeInput).fold(_.toString, _ => "Invalid JSON")
+      case _                 => error.toString
+    }
+    new RuntimeException(s"JSON decode error: $safeError\nInput: $safeInput")
+  }
+
   def extract[T: Decoder](jsonString: String): T =
     parse(jsonString)
       .map(transformKeys)
       .flatMap(_.as[T]) match {
       case Right(value) => value
-      case Left(err)    => throw new RuntimeException(s"JSON decode error: $err\nInput: $jsonString")
+      case Left(err)    => throw decodeError(err, jsonString)
     }
 
   def write[T: Encoder](jsonObject: T): String = {
     val json = jsonObject.asJson.spaces2
-    logger.info(json)
     json
   }
 
@@ -48,7 +69,7 @@ object JsonSerializer extends StrictLogging {
           .map(transformKeys)
           .flatMap(_.as[List[T]]) match {
           case Right(value) => value
-          case Left(err)    => throw new RuntimeException(s"JSON decode error: $err\nInput: $jsonString")
+          case Left(err)    => throw decodeError(err, jsonString)
         }
 
     extension [T <: SerializableJsonObject: Encoder](jsonObject: T)

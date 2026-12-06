@@ -9,4 +9,7 @@ package com.lbs.api.json.model
   * }
   */
 case class LoginResponse(accessToken: String, expiresIn: Int, refreshToken: String, tokenType: String)
-    extends SerializableJsonObject
+    extends SerializableJsonObject {
+  override def toString: String =
+    s"LoginResponse(accessToken=<redacted>, expiresIn=$expiresIn, refreshToken=<redacted>, tokenType=$tokenType)"
+}
